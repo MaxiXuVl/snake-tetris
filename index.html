@@ -1,0 +1,461 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no" />
+<title>Змейка-тетрис (мобильная версия)</title>
+<style>
+  /* Основные стили */
+  body {
+    margin: 0;
+    font-family: monospace;
+    background: #222;
+    color: white;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    min-height: 100vh;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1 {
+    margin: 15px 0 5px 0;
+    font-size: 2.2em;
+    text-align: center;
+  }
+
+  #score, #lives, #record {
+    font-size: 1.2em;
+    margin: 5px 0;
+    user-select: none;
+  }
+
+  #game-wrapper {
+    position: relative;
+    /* Размер канваса зададим JS, под размер экрана */
+  }
+
+  canvas {
+    background: #333;
+    border: 3px solid #555;
+    image-rendering: pixelated;
+    touch-action: none; /* отключаем скролл на тачах по канвасу */
+    display: block;
+  }
+
+  /* Сенсорные кнопки управления */
+  #touch-controls {
+    margin-top: 10px;
+    display: grid;
+    grid-template-columns: repeat(3, 70px);
+    grid-template-rows: repeat(2, 70px);
+    gap: 10px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #touch-controls button {
+    background-color: #444;
+    border: none;
+    border-radius: 8px;
+    color: white;
+    font-size: 2.5em;
+    font-weight: bold;
+    cursor: pointer;
+    box-shadow: 0 4px 6px rgba(0,0,0,0.6);
+    -webkit-tap-highlight-color: transparent;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    user-select: none;
+  }
+
+  #touch-controls button:active {
+    background-color: #666;
+    box-shadow: none;
+    transform: scale(0.95);
+  }
+
+  /* Размещение стрелок в сетке */
+  #btn-up {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  #btn-left {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  #btn-down {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  #btn-right {
+    grid-column: 3;
+    grid-row: 2;
+  }
+
+  /* Кнопки перезапуска и паузы */
+  #action-buttons {
+    margin-top: 15px;
+    display: flex;
+    gap: 20px;
+  }
+
+  #action-buttons button {
+    flex: 1 1 auto;
+    padding: 12px 0;
+    font-size: 1.2em;
+    background-color: #555;
+    border: none;
+    color: white;
+    border-radius: 8px;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #action-buttons button:active {
+    background-color: #888;
+  }
+
+</style>
+</head>
+<body>
+
+<h1>Змейка-тетрис</h1>
+<div id="score">Очки: 0</div>
+<div id="lives">Жизни: 3</div>
+<div id="record">Лучший результат: 0</div>
+
+<div id="game-wrapper">
+  <canvas id="game"></canvas>
+</div>
+
+<div id="touch-controls" aria-label="Управление змейкой">
+  <button id="btn-up" aria-label="Вверх">↑</button>
+  <div></div>
+  <div></div>
+  <button id="btn-left" aria-label="Влево">←</button>
+  <button id="btn-down" aria-label="Вниз">↓</button>
+  <button id="btn-right" aria-label="Вправо">→</button>
+</div>
+
+<div id="action-buttons">
+  <button id="btn-pause">Пауза</button>
+  <button id="btn-restart">Перезапуск</button>
+</div>
+
+<script>
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const scoreElement = document.getElementById('score');
+  const livesElement = document.getElementById('lives');
+  const recordElement = document.getElementById('record');
+
+  const btnPause = document.getElementById('btn-pause');
+  const btnRestart = document.getElementById('btn-restart');
+
+  // Управляющие кнопки
+  const btnUp = document.getElementById('btn-up');
+  const btnDown = document.getElementById('btn-down');
+  const btnLeft = document.getElementById('btn-left');
+  const btnRight = document.getElementById('btn-right');
+
+  // Игровое поле — сетка 20x20, размер клетки будем задавать под размер канваса
+  const tileCount = 20;
+  let tileSize = 20; // поменяется в resizeCanvas()
+
+  // Позиции и состояние игры
+  let snake = [{ x: 9, y: 18 }];
+  let velocity = { x: 0, y: 0 };
+  let apple = { x: 5, y: 5 };
+  let fallingStick = null; // { cells: [{x,y}, ...] }
+
+  let score = 0;
+  let lives = 3;
+  let record = parseInt(localStorage.getItem('snakeTetrisRecord')) || 0;
+  let gameOver = false;
+  let paused = false;
+
+  // Скорость игры (мс)
+  const baseSpeed = 200;
+  const minSpeed = 50;
+  let currentSpeed = baseSpeed;
+
+  // Интервал падения палки - через N обновлений
+  const stickFallIntervalSteps = 4;
+  let stickFallStepCounter = 0;
+
+  let intervalId = null;
+
+  // Тетрисные фигуры
+  const shapes = [
+    [ {x:0, y:0}, {x:1, y:0}, {x:2, y:0}, {x:3, y:0} ],  // I
+    [ {x:0, y:0}, {x:0, y:1}, {x:1, y:0}, {x:1, y:1} ],  // O
+    [ {x:0, y:0}, {x:1, y:0}, {x:2, y:0}, {x:2, y:1} ],  // L
+    [ {x:0, y:1}, {x:1, y:1}, {x:2, y:1}, {x:2, y:0} ],  // J
+    [ {x:0, y:1}, {x:1, y:1}, {x:1, y:0}, {x:2, y:0} ],  // Z
+    [ {x:0, y:0}, {x:1, y:0}, {x:1, y:1}, {x:2, y:1} ],  // S
+    [ {x:0, y:0}, {x:1, y:0}, {x:2, y:0}, {x:1, y:1} ]   // T
+  ];
+
+  // Инициализация/размер канваса под размер экрана
+
+  function resizeCanvas() {
+    // Максимальный размер: в ширину – минус отступы; высоту не слишком много
+    const maxWidth = window.innerWidth - 40;
+    const maxHeight = window.innerHeight - 250; // с учётом элементов сверху и снизу
+
+    // Квадратный канвас с максимумом 20 клеток
+    const size = Math.min(maxWidth, maxHeight);
+
+    canvas.style.width = size + "px";
+    canvas.style.height = size + "px";
+
+    // Устанавливаем канвас «внутренний» размер с учётом devicePixelRatio для резкости
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = tileCount * 20 * dpr;  // внутренняя фиксированная сетка 20px * dpr
+    canvas.height = tileCount * 20 * dpr;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); // сброс трансформаций
+    ctx.scale(dpr, dpr);
+
+    tileSize = canvas.width / dpr / tileCount; // фактический размер клетки с учётом масштаба
+  }
+
+  // Запускаем resize изначально и по изменению окна
+  window.addEventListener('resize', () => {
+    resizeCanvas();
+    draw();
+  });
+
+  resizeCanvas();
+
+  // Проверяем, занята ли клетка змейкой или палками
+  function isCellOccupied(x, y) {
+    if (snake.some(seg => seg.x === x && seg.y === y)) return true;
+    if (fallingStick && fallingStick.cells.some(cell => cell.x === x && cell.y === y)) return true;
+    return false;
+  }
+
+  // Ставим яблоко в свободное место
+  function placeApple() {
+    do {
+      apple.x = Math.floor(Math.random() * tileCount);
+      apple.y = Math.floor(Math.random() * tileCount);
+    } while (isCellOccupied(apple.x, apple.y));
+  }
+
+  // Создаем новую падающую палку с фигурой и позицией
+  function newFallingStick() {
+    const shapeIndex = Math.floor(Math.random() * shapes.length);
+    const shape = shapes[shapeIndex];
+
+    const maxOffsetX = tileCount - Math.max(...shape.map(c => c.x)) - 1;
+    const offsetX = Math.floor(Math.random() * (maxOffsetX + 1));
+
+    const cells = shape.map(cell => ({ x: cell.x + offsetX, y: cell.y }));
+    fallingStick = { cells };
+  }
+
+  // Проверяем, может ли палка упасть вниз
+  function canFall() {
+    if (!fallingStick) return false;
+    for (const cell of fallingStick.cells) {
+      const newY = cell.y + 1;
+      if (newY >= tileCount) return false;
+      // Проверяем пересечение с змейкой
+      if (snake.some(seg => seg.x === cell.x && seg.y === newY)) return false;
+    }
+    return true;
+  }
+
+  // Сдвигаем палку вниз на одну клетку
+  function fallOneStep() {
+    fallingStick.cells.forEach(cell => {
+      cell.y += 1;
+    });
+  }
+
+  // Обновляем текст очков, жизней и рекорда
+  function updateUI() {
+    scoreElement.textContent = `Очки: ${score}`;
+    livesElement.textContent = `Жизни: ${lives}`;
+    recordElement.textContent = `Лучший результат: ${record}`;
+  }
+
+  // Рисуем всё на канвасе
+  function draw() {
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#333';
+    ctx.fillRect(0, 0, tileCount * tileSize, tileCount * tileSize);
+
+    // Яблоко
+    ctx.fillStyle = 'red';
+    ctx.fillRect(apple.x * tileSize, apple.y * tileSize, tileSize, tileSize);
+
+    // Падающая палка
+    if (fallingStick) {
+      ctx.fillStyle = 'yellow';
+      fallingStick.cells.forEach(cell => {
+        ctx.fillRect(cell.x * tileSize, cell.y * tileSize, tileSize, tileSize);
+      });
+    }
+
+    // Змейка
+    ctx.fillStyle = 'lime';
+    snake.forEach(segment => {
+      ctx.fillRect(segment.x * tileSize, segment.y * tileSize, tileSize, tileSize);
+    });
+
+    if (gameOver) {
+      ctx.fillStyle = 'white';
+      ctx.font = '30px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('Игра окончена', tileCount * tileSize / 2, tileCount * tileSize / 2);
+      ctx.font = '20px monospace';
+      ctx.fillText('Нажмите Перезапуск', tileCount * tileSize / 2, tileCount * tileSize / 2 + 40);
+    }
+
+    if (paused && !gameOver) {
+      ctx.fillStyle = 'white';
+      ctx.font = '40px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('ПАУЗА', tileCount * tileSize / 2, tileCount * tileSize / 2);
+    }
+  }
+
+  // Логика обновления игры
+  function update() {
+    if (gameOver || paused) {
+      draw();
+      return;
+    }
+
+    if (velocity.x === 0 && velocity.y === 0) {
+      draw(); // ждем начала движения
+      return;
+    }
+
+    const head = { x: snake[0].x + velocity.x, y: snake[0].y + velocity.y };
+
+    // Проверяем столкновения
+    if (
+      head.x < 0 || head.x >= tileCount || head.y < 0 || head.y >= tileCount ||
+      snake.some(seg => seg.x === head.x && seg.y === head.y) ||
+      (fallingStick && fallingStick.cells.some(cell => cell.x === head.x && cell.y === head.y))
+    ) {
+      lives--;
+      if (lives <= 0) {
+        gameOver = true;
+        if (score > record) {
+          record = score;
+          localStorage.setItem('snakeTetrisRecord', record);
+        }
+      }
+      updateUI();
+      draw();
+      return;
+    }
+
+    // Идем вперед
+    snake.unshift(head);
+
+    // Съели яблоко
+    if (head.x === apple.x && head.y === apple.y) {
+      score++;
+      placeApple();
+
+      // Ускоряем игру
+      const newSpeed = baseSpeed - (snake.length - 1) * 5;
+      currentSpeed = Math.max(newSpeed, minSpeed);
+      clearInterval(intervalId);
+      intervalId = setInterval(update, currentSpeed);
+
+    } else {
+      snake.pop();
+    }
+
+    // Падение палки с шагами обновлений
+    stickFallStepCounter++;
+    if (!fallingStick) {
+      newFallingStick();
+    } else if (stickFallStepCounter % stickFallIntervalSteps === 0) {
+      if (canFall()) {
+        fallOneStep();
+      } else {
+        fallingStick = null; // палка исчезает при достижении низа
+      }
+    }
+
+    updateUI();
+    draw();
+  }
+
+  // Управление с клавиатуры
+  window.addEventListener('keydown', e => {
+    switch(e.key) {
+      case 'ArrowUp':
+        if (velocity.y !== 1) velocity = { x: 0, y: -1 };
+        break;
+      case 'ArrowDown':
+        if (velocity.y !== -1) velocity = { x: 0, y: 1 };
+        break;
+      case 'ArrowLeft':
+        if (velocity.x !== 1) velocity = { x: -1, y: 0 };
+        break;
+      case 'ArrowRight':
+        if (velocity.x !== -1) velocity = { x: 1, y: 0 };
+        break;
+      case ' ': // пробел — пауза
+        paused = !paused;
+        draw();
+        break;
+      case 'Enter': // перезапуск
+        if (gameOver || paused) resetGame();
+        break;
+    }
+  });
+
+  // Управление с сенсорных кнопок на телефоне
+  btnUp.addEventListener('touchstart', e => { e.preventDefault(); if (velocity.y !== 1) velocity = { x: 0, y: -1 }; });
+  btnDown.addEventListener('touchstart', e => { e.preventDefault(); if (velocity.y !== -1) velocity = { x: 0, y: 1 }; });
+  btnLeft.addEventListener('touchstart', e => { e.preventDefault(); if (velocity.x !== 1) velocity = { x: -1, y: 0 }; });
+  btnRight.addEventListener('touchstart', e => { e.preventDefault(); if (velocity.x !== -1) velocity = { x: 1, y: 0 }; });
+
+  btnPause.addEventListener('click', () => {
+    if (gameOver) return;
+    paused = !paused;
+    draw();
+  });
+
+  btnRestart.addEventListener('click', () => {
+    resetGame();
+  });
+
+  // Сброс состояния игры
+  function resetGame() {
+    snake = [{ x: 9, y: 18 }];
+    velocity = { x: 0, y: 0 };
+    apple = { x: 5, y: 5 };
+    fallingStick = null;
+    score = 0;
+    lives = 3;
+    gameOver = false;
+    paused = false;
+    currentSpeed = baseSpeed;
+    stickFallStepCounter = 0;
+
+    updateUI();
+    draw();
+
+    if (intervalId) clearInterval(intervalId);
+    intervalId = setInterval(update, currentSpeed);
+  }
+
+  // Запускаем игру
+  resetGame();
+
+</script>
+</body>
+</html>
